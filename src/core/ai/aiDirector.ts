@@ -40,7 +40,7 @@ function revise(text: string, project: ProjectDocument): DirectorPlan | undefine
   };
 }
 
-function create(prompt: string, text: string): DirectorPlan {
+function create(prompt: string, text: string, project: ProjectDocument): DirectorPlan {
   const seconds = Math.min(120, Math.max(3, Number(/(\d+)\s*(giây|s\b|sec)/.exec(text)?.[1] ?? 15)));
   const frameRate = 30;
   const total = seconds * frameRate;
@@ -62,6 +62,10 @@ function create(prompt: string, text: string): DirectorPlan {
   if (/trái|left|bay|fly/.test(text)) steps.push({ command: { type: 'clip.set-keyframes', clipId, property: 'x', keyframes: [key(0, -320), key(half, 0)] }, reason: 'Chữ bay vào từ bên trái.' });
   if (/zoom|phóng/.test(text)) steps.push({ command: { type: 'clip.set-keyframes', clipId, property: 'scale', keyframes: [key(0, 1), key(total - 1, 1.18)] }, reason: 'Zoom nhẹ suốt video.' });
   if (cyber) steps.push({ command: { type: 'clip.set-effect', clipId, effect: { id: uid(), type: 'glow', enabled: true, parameters: { intensity: 0.8 } } }, reason: 'Phát sáng kiểu neon.' });
+  // A new video replaces the titles from the previous AI run (Undo restores them).
+  const old = project.sequences.find((item) => item.id === project.activeSequenceId)?.tracks.find((track) => track.name === 'AI Titles' && !track.locked)?.clips ?? [];
+  steps.splice(2, 0, ...old.map((clip): PlanStep => ({ command: { type: 'timeline.delete-clip', clipId: clip.id }, reason: 'Thay tiêu đề AI cũ.' })));
+  steps.push({ command: { type: 'timeline.set-playhead', frame: half }, reason: 'Đưa con trỏ tới lúc chữ hiện rõ.' });
   const warnings = /nhạc|music|audio/.test(text) ? ['Chưa thêm nhạc: hãy nhập file âm thanh vào Media Bin.'] : [];
   return { summary: { name, durationSeconds: seconds, frameRate, aspect: vertical ? '9:16' : '16:9', style }, decks: ['02 Video Editor', '03 Kinetic Type', '04 Motion', ...(cyber ? ['06 Effects / Color'] : [])], steps, warnings };
 }
@@ -70,6 +74,6 @@ export const localDirector: DirectorAdapter = {
   async plan(prompt, project) {
     const text = prompt.trim().toLowerCase();
     if (!text) throw new Error('Hãy nhập mô tả video.');
-    return revise(text, project) ?? create(prompt, text);
+    return revise(text, project) ?? create(prompt, text, project);
   },
 };

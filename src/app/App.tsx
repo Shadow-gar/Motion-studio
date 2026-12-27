@@ -7,6 +7,8 @@ import { PreviewMonitor } from '../components/preview/PreviewMonitor';
 import { TimelineEditor } from '../components/timeline/TimelineEditor';
 import { Inspector } from '../components/inspector/Inspector';
 import { DeckWorkspace } from '../components/decks/DeckWorkspace';
+import { AiStudio } from '../components/ai/AiStudio';
+import { AiEditLog } from '../components/ai/AiEditLog';
 import { DECKS } from '../decks/registry';
 import { createEmptyProject } from '../core/project/createProject';
 import { localProjectStorage } from '../infrastructure/storage/indexedDb';
@@ -78,12 +80,17 @@ export function App() {
     <TopBar />
     <DeckRail />
     <div className="editor-toolbar"><div className="active-deck-heading"><span className="deck-number">{activeDeck.number}</span><div><b>{activeDeck.name}</b><small>{activeDeck.subtitle}</small></div></div><div className="editor-tools"><span className="tool-chip"><Activity size={13} /> SHARED TIMELINE CORE</span><span className="tool-chip"><HardDrive size={13} /> LOCAL-FIRST</span><span className="tool-chip ai-chip"><Sparkles size={13} /> PROJECT COMMAND API</span></div></div>
-    <DeckWorkspace />
+    {project.activeDeckId === 'deck-07-ai-scene' ? <AiStudio /> : <>
+    <div>
+      <DeckWorkspace />
+      {project.activeDeckId === 'deck-02-video' && <AiEditLog />}
+    </div>
     <section className="editor-workspace">
       <MediaBin />
       <div className="center-workspace"><PreviewMonitor /><TimelineEditor /></div>
       <Inspector />
     </section>
+    </>}
     <footer className="statusbar"><span className="boot-status">{hydrated ? <><i /> {bootMessage}</> : <><i className="busy" /> {bootMessage}</>}</span><span>{project.frameRate} FPS</span><span>{project.width} × {project.height}</span><span>SCHEMA {project.schemaVersion}</span><span className="status-spacer" /><span><Keyboard size={12} /> Ctrl+Z Undo · Delete Remove</span><span><Command size={12} /> MOTION STUDIO 7.0</span></footer>
   </main>;
 }
