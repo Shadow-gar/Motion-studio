@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { createEmptyProject, getActiveSequence } from '../core/project/createProject';
 import { findClip } from '../core/timeline/operations';
-import { applyProjectCommand } from '../core/commands/projectCommands';
+import { applyProjectCommand, type ProjectCommand } from '../core/commands/projectCommands';
 import { pushHistory, redoHistory, undoHistory, type HistoryState } from '../core/history/commandHistory';
 import type { DeckId, MediaAsset, ProjectDocument, TimelineTrack } from '../types/project';
 
@@ -30,6 +30,7 @@ interface StudioState {
   deleteSelectedClip: () => void;
   updateSelectedClip: (patch: Record<string, unknown>) => void;
   addTextOverlay: (content: string) => void;
+  runCommands: (commands: ProjectCommand[]) => void;
   undo: () => void;
   redo: () => void;
 }
@@ -42,7 +43,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   history: { past: [], future: [] }, canUndo: false, canRedo: false,
   replaceProject: (project) => set({ project, selectedClipId: null, selectedTrackId: null, history: { past: [], future: [] }, canUndo: false, canRedo: false }),
   setHydrated: (hydrated) => set({ hydrated }),
-  setSaveState: (saveState, lastError = undefined) => set({ saveState, lastError, ...(saveState === 'saved' ? { lastSavedAt: new Date().toISOString() } : {}) }),
+  setSaveState: (saveState, lastError = null) => set({ saveState, lastError, ...(saveState === 'saved' ? { lastSavedAt: new Date().toISOString() } : {}) }),
   setActiveDeck: (id) => set((state) => ({ project: touch({ ...state.project, activeDeckId: id }) })),
   renameProject: (name) => {
     const clean = name.trim(); if (!clean) return;
@@ -105,6 +106,13 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     const state = get(); if (!state.selectedClipId) return;
     const history = pushHistory(state.history, state.project); const project = applyProjectCommand(state.project, { type: 'timeline.delete-clip', clipId: state.selectedClipId }).project;
     set({ project, selectedClipId: null, history, canUndo: true, canRedo: false });
+  },
+  runCommands: (commands) => {
+    if (!commands.length) return;
+    const state = get();
+    // One history entry per batch: a single Undo reverts the whole AI edit.
+    const project = commands.reduce((current, command) => applyProjectCommand(current, command).project, state.project);
+    set({ project, history: pushHistory(state.history, state.project), canUndo: true, canRedo: false });
   },
   undo: () => {
     const state = get(); const result = undoHistory(state.history, state.project); if (!result.project) return;
