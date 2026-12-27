@@ -4,7 +4,6 @@ import { getActiveSequence } from '../../core/project/createProject';
 import { useStudioStore } from '../../state/useStudioStore';
 
 const PX_PER_FRAME = 1.8;
-const TRACK_LABEL_WIDTH = 76;
 
 export function TimelineEditor() {
   const project = useStudioStore((state) => state.project);

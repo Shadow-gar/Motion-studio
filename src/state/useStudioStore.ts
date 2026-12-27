@@ -42,7 +42,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   history: { past: [], future: [] }, canUndo: false, canRedo: false,
   replaceProject: (project) => set({ project, selectedClipId: null, selectedTrackId: null, history: { past: [], future: [] }, canUndo: false, canRedo: false }),
   setHydrated: (hydrated) => set({ hydrated }),
-  setSaveState: (saveState, lastError = null) => set({ saveState, lastError, ...(saveState === 'saved' ? { lastSavedAt: new Date().toISOString() } : {}) }),
+  setSaveState: (saveState, lastError = undefined) => set({ saveState, lastError, ...(saveState === 'saved' ? { lastSavedAt: new Date().toISOString() } : {}) }),
   setActiveDeck: (id) => set((state) => ({ project: touch({ ...state.project, activeDeckId: id }) })),
   renameProject: (name) => {
     const clean = name.trim(); if (!clean) return;
