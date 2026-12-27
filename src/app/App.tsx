@@ -84,6 +84,6 @@ export function App() {
       <div className="center-workspace"><PreviewMonitor /><TimelineEditor /></div>
       <Inspector />
     </section>
-    <footer className="statusbar"><span className="boot-status">{hydrated ? <><i /> {bootMessage}</> : <><i className="busy" /> {bootMessage}</>}</span><span>{project.frameRate} FPS</span><span>{project.width} × {project.height}</span><span>SCHEMA {project.schemaVersion}</span><span className="status-spacer" /><span><Keyboard size={12} /> Ctrl+Z Undo · Delete Remove</span><span><Command size={12} /> ASTRA 7.0</span></footer>
+    <footer className="statusbar"><span className="boot-status">{hydrated ? <><i /> {bootMessage}</> : <><i className="busy" /> {bootMessage}</>}</span><span>{project.frameRate} FPS</span><span>{project.width} × {project.height}</span><span>SCHEMA {project.schemaVersion}</span><span className="status-spacer" /><span><Keyboard size={12} /> Ctrl+Z Undo · Delete Remove</span><span><Command size={12} /> MOTION STUDIO 7.0</span></footer>
   </main>;
 }

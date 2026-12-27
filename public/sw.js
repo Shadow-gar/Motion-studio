@@ -1,5 +1,5 @@
-/* Astra Motion Studio — conservative offline app-shell cache. */
-const CACHE_NAME = 'astra-motion-studio-shell-v1';
+/* Motion Studio — conservative offline app-shell cache. */
+const CACHE_NAME = 'astra-motion-studio-shell-v2';
 const APP_SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icons/astra-192.png', '/icons/astra-512.png'];
 
 self.addEventListener('install', (event) => {

@@ -1,4 +1,4 @@
-# Astra Motion Studio 7.0
+# Motion Studio 7.0
 
 A modular, local-first rebuild of Astra 6.3. The original single-file application is preserved byte-for-byte under `legacy/astra-6.3/` and is not edited by the migration.
 
