@@ -19,6 +19,18 @@ export function createEmptyProject(name = 'Untitled Project'): ProjectDocument {
   };
 }
 
+/** Blank canvas for an AI video: a background track below V1, so imported footage sits between background and titles. */
+export function createAiProject(name: string): ProjectDocument {
+  const project = createEmptyProject(name);
+  project.sequences[0].tracks.unshift({ id: uid(), name: 'BG', kind: 'effect', muted: false, locked: false, visible: true, clips: [] });
+  return project;
+}
+
+/** True when the project has nothing on its timeline and no imported media. */
+export function isBlankProject(project: ProjectDocument): boolean {
+  return !project.media.length && project.sequences.every((sequence) => sequence.tracks.every((track) => !track.clips.length));
+}
+
 export function getActiveSequence(project: ProjectDocument): Sequence {
   const sequence = project.sequences.find((item) => item.id === project.activeSequenceId);
   if (!sequence) throw new Error('Active sequence was not found in this project.');

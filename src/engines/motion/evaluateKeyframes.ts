@@ -19,6 +19,8 @@ export function evaluateClipValue(clip: TimelineClip, property: AnimatedProperty
     case 'ease-in': t *= t; break;
     case 'ease-out': t = 1 - (1 - t) ** 2; break;
     case 'ease-in-out': t = t < .5 ? 2 * t * t : 1 - ((-2 * t + 2) ** 2) / 2; break;
+    case 'ease-out-expo': t = t >= 1 ? 1 : 1 - 2 ** (-10 * t); break;
+    case 'ease-out-back': t = 1 + 2.70158 * (t - 1) ** 3 + 1.70158 * (t - 1) ** 2; break;
     default: break;
   }
   return left.value + (right.value - left.value) * t;

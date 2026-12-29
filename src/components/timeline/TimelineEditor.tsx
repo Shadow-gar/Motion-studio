@@ -2,6 +2,7 @@ import { useMemo, type MouseEvent } from 'react';
 import { AudioLines, Scissors, Trash2, Undo2, Redo2, Video, Type, Layers3, Eye, EyeOff, Volume2, VolumeX, Lock, Unlock } from 'lucide-react';
 import { getActiveSequence } from '../../core/project/createProject';
 import { useStudioStore } from '../../state/useStudioStore';
+import type { TimelineClip } from '../../types/project';
 
 const PX_PER_FRAME = 1.8;
 
@@ -22,6 +23,13 @@ export function TimelineEditor() {
   const contentWidth = widthFrames * PX_PER_FRAME;
   const ticks = useMemo(() => Array.from({ length: Math.ceil(widthFrames / sequence.frameRate) + 1 }, (_, index) => index), [widthFrames, sequence.frameRate]);
   const splitEnabled = Boolean(selected && sequence.playheadFrame > selected.clip.startFrame && sequence.playheadFrame < selected.clip.startFrame + selected.clip.durationFrames);
+
+  /** Selects a clip and brings the monitor onto it, so what was tapped is on screen. */
+  function pickClip(clip: TimelineClip, trackId: string) {
+    selectClip(clip.id, trackId);
+    const local = sequence.playheadFrame - clip.startFrame;
+    if (local < 0 || local >= clip.durationFrames) setPlayheadFrame(clip.startFrame + Math.min(30, Math.floor(clip.durationFrames / 2)));
+  }
 
   function seekFromEvent(event: MouseEvent<HTMLDivElement>) {
     if ((event.target as HTMLElement).closest('.timeline-clip')) return;
@@ -50,7 +58,7 @@ export function TimelineEditor() {
         <div className="playhead-line" style={{ left: sequence.playheadFrame * PX_PER_FRAME }} />
       </div></div>
       {sequence.tracks.map((track) => <div className="track-row" key={track.id}><div className={`track-label ${track.locked ? 'track-locked' : ''} ${track.muted ? 'track-muted' : ''}`}><div className="track-label-meta"><b>{track.name}</b><small>{track.kind.toUpperCase()}</small></div><div className="track-controls"><button title={track.visible ? 'Hide track' : 'Show track'} aria-label={track.visible ? 'Hide track' : 'Show track'} onClick={() => updateTrack(track.id, { visible: !track.visible })}>{track.visible ? <Eye size={11}/> : <EyeOff size={11}/>}</button><button title={track.muted ? 'Unmute track' : 'Mute track'} aria-label={track.muted ? 'Unmute track' : 'Mute track'} onClick={() => updateTrack(track.id, { muted: !track.muted })}>{track.muted ? <VolumeX size={11}/> : <Volume2 size={11}/>}</button><button title={track.locked ? 'Unlock track' : 'Lock track'} aria-label={track.locked ? 'Unlock track' : 'Lock track'} onClick={() => updateTrack(track.id, { locked: !track.locked })}>{track.locked ? <Lock size={11}/> : <Unlock size={11}/>}</button></div></div><div className={`timeline-content track-content ${track.kind} ${!track.visible ? 'track-hidden' : ''} ${track.muted ? 'track-muted-content' : ''}`} style={{ width: contentWidth }} onClick={seekFromEvent}>
-        {track.clips.map((clip) => <button key={clip.id} className={`timeline-clip ${track.kind} ${selectedClipId === clip.id ? 'selected' : ''}`} style={{ left: clip.startFrame * PX_PER_FRAME, width: Math.max(26, clip.durationFrames * PX_PER_FRAME) }} onClick={(event) => { event.stopPropagation(); if (!track.locked) selectClip(clip.id, track.id); }} disabled={track.locked} title={`${clip.name} · ${clip.durationFrames} frames`}><span className="clip-thumb" /><span className="clip-name">{clip.name}</span><small>{formatFrames(clip.durationFrames, sequence.frameRate)}</small></button>)}
+        {track.clips.map((clip) => <button key={clip.id} className={`timeline-clip ${track.kind} ${clip.graphic ? 'graphic' : ''} ${selectedClipId === clip.id ? 'selected' : ''}`} style={{ left: clip.startFrame * PX_PER_FRAME, width: Math.max(26, clip.durationFrames * PX_PER_FRAME) }} onClick={(event) => { event.stopPropagation(); if (!track.locked) pickClip(clip, track.id); }} disabled={track.locked} title={`${clip.name} · ${clip.durationFrames} frames`}><span className="clip-thumb" /><span className="clip-name">{clip.name}</span><small>{formatFrames(clip.durationFrames, sequence.frameRate)}</small></button>)}
         <div className="playhead-line" style={{ left: sequence.playheadFrame * PX_PER_FRAME }} />
       </div></div>)}
       {sequence.tracks.length === 0 && <div className="timeline-empty">Add a track to start arranging your media.</div>}

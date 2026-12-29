@@ -1,121 +1,181 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Clapperboard, Film, Image as ImageIcon, Volume2, Play, Pause, RotateCcw } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Clapperboard, Film, Maximize, Pause, Play, RotateCcw } from 'lucide-react';
 import { getActiveSequence } from '../../core/project/createProject';
+import { renderFrame } from '../../engines/composition/renderFrame';
 import { localProjectStorage } from '../../infrastructure/storage/indexedDb';
 import { useStudioStore } from '../../state/useStudioStore';
-import { getClipVisualState } from '../../engines/motion/evaluateKeyframes';
+import { useCompositionFonts } from './CompositionCanvas';
 
+type MediaElement = HTMLVideoElement | HTMLAudioElement | HTMLImageElement;
+
+/** Program monitor: composites every layer at the playhead on a canvas and runs the sequence clock. */
 export function PreviewMonitor() {
   const project = useStudioStore((state) => state.project);
-  const selectedClipId = useStudioStore((state) => state.selectedClipId);
   const setPlayheadFrame = useStudioStore((state) => state.setPlayheadFrame);
+  const playRequest = useStudioStore((state) => state.playRequest);
+  const consumePlayRequest = useStudioStore((state) => state.consumePlayRequest);
   const sequence = getActiveSequence(project);
-  const activeTrack = useMemo(() => {
-    if (selectedClipId) {
-      const selectedTrack = sequence.tracks.find((track) => track.clips.some((clip) => clip.id === selectedClipId));
-      if (selectedTrack?.visible) return selectedTrack;
-    }
-    return sequence.tracks.find((track) => track.visible && track.clips.some((clip) => sequence.playheadFrame >= clip.startFrame && sequence.playheadFrame < clip.startFrame + clip.durationFrames));
-  }, [sequence, selectedClipId]);
-  const activeClip = useMemo(() => {
-    if (!activeTrack) return undefined;
-    return (selectedClipId ? activeTrack.clips.find((clip) => clip.id === selectedClipId) : undefined)
-      ?? activeTrack.clips.find((clip) => sequence.playheadFrame >= clip.startFrame && sequence.playheadFrame < clip.startFrame + clip.durationFrames);
-  }, [activeTrack, selectedClipId, sequence.playheadFrame]);
-  const asset = project.media.find((item) => item.id === activeClip?.mediaId);
-  const [mediaUrl, setMediaUrl] = useState<string | null>(null);
-  const [loadError, setLoadError] = useState('');
+  const playhead = sequence.playheadFrame;
+  const lastFrame = Math.max(0, sequence.durationFrames - 1);
   const [isPlaying, setIsPlaying] = useState(false);
-  const mediaRef = useRef<HTMLMediaElement | null>(null);
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  const [mediaVersion, setMediaVersion] = useState(0);
+  const [loadError, setLoadError] = useState('');
+  const panelRef = useRef<HTMLElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const pool = useRef(new Map<string, MediaElement>());
+  const fonts = useCompositionFonts(sequence);
+
+  const mediaClips = sequence.tracks.flatMap((track) => track.clips.flatMap((clip) => {
+    if (clip.text || clip.graphic) return [];
+    const asset = project.media.find((item) => item.id === clip.mediaId);
+    return asset ? [{ clip, track, asset }] : [];
+  }));
+  const mediaKey = mediaClips.map((item) => `${item.clip.id}:${item.asset.id}`).join('|');
+  const hasClips = sequence.tracks.some((track) => track.clips.length > 0);
 
   useEffect(() => {
-    let cancelled = false; let objectUrl: string | undefined;
-    setMediaUrl(null); setLoadError('');
-    if (!asset || activeClip?.text) return;
-    void localProjectStorage.getMediaBlob(asset.id).then((blob) => {
-      if (!blob) throw new Error('Không tìm thấy dữ liệu media trong bộ nhớ cục bộ.');
-      objectUrl = URL.createObjectURL(blob);
-      if (!cancelled) setMediaUrl(objectUrl);
-      else URL.revokeObjectURL(objectUrl);
-    }).catch((error: unknown) => { if (!cancelled) setLoadError(error instanceof Error ? error.message : 'Không thể tải media.'); });
-    return () => { cancelled = true; if (objectUrl) URL.revokeObjectURL(objectUrl); };
-  }, [asset?.id, activeClip?.id]);
-
-  const startFrame = activeClip?.startFrame ?? 0;
-  const timelineOffset = activeClip ? Math.max(0, Math.min(activeClip.durationFrames, sequence.playheadFrame - startFrame)) : 0;
-  const sourceFrame = (activeClip?.sourceInFrame ?? 0) + Math.round(timelineOffset * (activeClip?.playbackRate ?? 1));
-  const expectedMediaTime = sourceFrame / sequence.frameRate;
-  const seekToPlayhead = (element: HTMLMediaElement) => {
-    if (!activeClip) return;
-    element.playbackRate = activeClip.playbackRate || 1;
-    element.muted = Boolean(activeTrack?.muted || activeClip.muted);
-    element.volume = Math.max(0, Math.min(1, activeClip.volume));
-    if (Math.abs(element.currentTime - expectedMediaTime) > 0.35) element.currentTime = expectedMediaTime;
-  };
-  useEffect(() => {
-    if (mediaRef.current && activeClip) seekToPlayhead(mediaRef.current);
-  }, [sequence.playheadFrame, activeClip?.id, activeTrack?.muted, activeClip?.muted, activeClip?.volume, mediaUrl]);
-  const syncPlayheadFromMedia = (element: HTMLMediaElement) => {
-    if (!activeClip) return;
-    const sourceFrameNow = Math.round(element.currentTime * sequence.frameRate);
-    const timelineFrame = Math.round((sourceFrameNow - activeClip.sourceInFrame) / (activeClip.playbackRate || 1));
-    setPlayheadFrame(activeClip.startFrame + Math.max(0, Math.min(activeClip.durationFrames, timelineFrame)));
-  };
-  const ratio = sequence.width / sequence.height;
-  const hasTimedMedia = Boolean(mediaUrl && (asset?.mediaType === 'video' || asset?.mediaType === 'audio'));
-  const localFrame = activeClip ? Math.max(0, sequence.playheadFrame - activeClip.startFrame) : 0;
-  const visual = activeClip ? getClipVisualState(activeClip, localFrame) : null;
-  const effectFilter = activeClip?.effects.filter((effect) => effect.enabled).map((effect) => {
-    switch (effect.type) {
-      case 'blur': return 'blur(2px)';
-      case 'glow': return 'brightness(1.18) saturate(1.18)';
-      case 'monochrome': return 'grayscale(1)';
-      case 'sepia': return 'sepia(1)';
-      case 'vignette': return 'contrast(1.12)';
-      case 'chromatic-aberration': return 'saturate(1.25)';
-      default: return '';
+    let cancelled = false;
+    const urls: string[] = [];
+    const elements = new Map<string, MediaElement>();
+    pool.current = elements;
+    setLoadError('');
+    const redraw = () => { if (!cancelled) setMediaVersion((value) => value + 1); };
+    for (const { clip, asset } of mediaClips) {
+      void localProjectStorage.getMediaBlob(asset.id).then((blob) => {
+        if (cancelled) return;
+        if (!blob) throw new Error('Không tìm thấy dữ liệu media trong bộ nhớ cục bộ.');
+        const url = URL.createObjectURL(blob);
+        urls.push(url);
+        if (asset.mediaType === 'image') {
+          const image = new Image();
+          image.onload = redraw; image.src = url;
+          elements.set(clip.id, image);
+        } else {
+          const element = document.createElement(asset.mediaType);
+          element.preload = 'auto'; element.onloadeddata = redraw; element.onseeked = redraw; element.src = url;
+          if (element instanceof HTMLVideoElement) element.playsInline = true;
+          elements.set(clip.id, element);
+        }
+        redraw();
+      }).catch((error: unknown) => { if (!cancelled) setLoadError(error instanceof Error ? error.message : 'Không thể tải media.'); });
     }
-  }).filter(Boolean).join(' ') || 'none';
+    return () => {
+      cancelled = true;
+      elements.forEach((element) => { if (element instanceof HTMLMediaElement) { element.pause(); element.removeAttribute('src'); element.load(); } });
+      urls.forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, [mediaKey]);
+
+  // Imported footage and audio follow the sequence clock.
+  useEffect(() => {
+    for (const { clip, track } of mediaClips) {
+      const element = pool.current.get(clip.id);
+      if (!(element instanceof HTMLMediaElement)) continue;
+      const local = playhead - clip.startFrame;
+      if (!track.visible || local < 0 || local >= clip.durationFrames) { element.pause(); continue; }
+      const target = (clip.sourceInFrame + local * clip.playbackRate) / sequence.frameRate;
+      element.muted = track.muted || clip.muted;
+      element.volume = Math.max(0, Math.min(1, clip.volume));
+      element.playbackRate = clip.playbackRate || 1;
+      if (Math.abs(element.currentTime - target) > (isPlaying ? 0.35 : 0.04)) element.currentTime = target;
+      if (!isPlaying) element.pause();
+      else if (element.paused) void element.play().catch(() => undefined);
+    }
+  }, [sequence, isPlaying, mediaVersion]);
 
   useEffect(() => {
-    if (!isPlaying || hasTimedMedia) return;
-    let raf = 0; let previous = 0; let frameCarry = 0;
+    const stage = stageRef.current;
+    if (!stage) return;
+    const fit = () => {
+      const style = getComputedStyle(stage);
+      const availableWidth = stage.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      const availableHeight = stage.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+      const ratio = sequence.width / sequence.height;
+      const width = Math.max(0, Math.min(availableWidth, availableHeight * ratio));
+      setSize({ width, height: width / ratio });
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(stage);
+    return () => observer.disconnect();
+  }, [sequence.width, sequence.height]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const context = canvas?.getContext('2d');
+    if (!canvas || !context || !size.width) return;
+    const density = Math.min(2, window.devicePixelRatio || 1);
+    const width = Math.max(1, Math.round(size.width * density));
+    const height = Math.max(1, Math.round(size.height * density));
+    if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
+    renderFrame(context, sequence, playhead, {
+      scale: width / sequence.width,
+      media: (clip) => {
+        const element = pool.current.get(clip.id);
+        return element instanceof HTMLVideoElement || element instanceof HTMLImageElement ? element : undefined;
+      },
+    });
+  }, [sequence, size, mediaVersion, fonts]);
+
+  useEffect(() => {
+    if (!isPlaying) return;
+    const fps = sequence.frameRate;
+    const readHead = () => getActiveSequence(useStudioStore.getState().project).playheadFrame;
+    let raf = 0;
+    let origin = performance.now();
+    let from = readHead() >= lastFrame ? 0 : readHead();
+    let written = -1;
     const tick = (now: number) => {
-      if (!previous) previous = now;
-      frameCarry += Math.min(100, now - previous) * sequence.frameRate / 1000;
-      previous = now;
-      if (frameCarry >= 1) {
-        const advance = Math.floor(frameCarry); frameCarry -= advance;
-        const current = useStudioStore.getState().project.sequences.find((item) => item.id === useStudioStore.getState().project.activeSequenceId);
-        const head = current?.playheadFrame ?? 0;
-        if (head + advance >= sequence.durationFrames) { setPlayheadFrame(0); setIsPlaying(false); return; }
-        setPlayheadFrame(head + advance);
-      }
+      const current = readHead();
+      // The user scrubbed while playing: continue from the new position.
+      if (written >= 0 && current !== written) { from = current; origin = now; }
+      const head = from + Math.max(0, Math.floor((now - origin) * fps / 1000));
+      if (head >= lastFrame) { setPlayheadFrame(lastFrame); setIsPlaying(false); return; }
+      if (head !== current) setPlayheadFrame(head);
+      written = head;
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [isPlaying, hasTimedMedia, sequence.frameRate, sequence.durationFrames, setPlayheadFrame]);
-  useEffect(() => { setIsPlaying(false); }, [activeClip?.id]);
-  useEffect(() => {
-    const media = mediaRef.current;
-    if (!media || !hasTimedMedia) return;
-    if (isPlaying) void media.play().catch(() => setIsPlaying(false));
-    else media.pause();
-  }, [isPlaying, hasTimedMedia, mediaUrl, activeClip?.id]);
+  }, [isPlaying, sequence.frameRate, lastFrame, setPlayheadFrame]);
 
-  return <section className="preview-panel panel">
+  useEffect(() => { setIsPlaying(false); }, [project.id]);
+  // "Mở video" in the chat asks the monitor to play from the start.
+  useEffect(() => {
+    if (playRequest !== project.id) return;
+    consumePlayRequest();
+    setPlayheadFrame(0);
+    setIsPlaying(true);
+    panelRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [playRequest, project.id, consumePlayRequest, setPlayheadFrame]);
+
+  function toggleFullscreen() {
+    if (document.fullscreenElement) void document.exitFullscreen();
+    else void stageRef.current?.requestFullscreen?.();
+  }
+
+  return <section className="preview-panel panel" ref={panelRef}>
     <div className="panel-heading"><div><span className="eyebrow">PROGRAM MONITOR</span><h2>Preview</h2></div><span className="monitor-format">{sequence.width} × {sequence.height} · {sequence.frameRate} FPS</span></div>
-    <div className="preview-stage"><div className="preview-frame" style={{ aspectRatio: ratio }}>
-      {mediaUrl && asset?.mediaType === 'video' && <video ref={(element) => { mediaRef.current = element; }} key={activeClip?.id} src={mediaUrl} controls={!isPlaying} playsInline style={{ opacity: visual?.opacity ?? 1, transform: `translate(${visual?.x ?? 0}px, ${visual?.y ?? 0}px) scale(${visual?.scale ?? 1}) rotate(${visual?.rotation ?? 0}deg)`, filter: effectFilter }} onLoadedMetadata={(event) => seekToPlayhead(event.currentTarget)} onTimeUpdate={(event) => syncPlayheadFromMedia(event.currentTarget)} onPlay={() => setIsPlaying(true)} onPause={() => setIsPlaying(false)} onEnded={() => { setIsPlaying(false); if (activeClip) setPlayheadFrame(activeClip.startFrame + activeClip.durationFrames); }} />}
-      {mediaUrl && asset?.mediaType === 'audio' && <div className="audio-preview"><Volume2 size={42} /><b>{asset.name}</b><audio ref={(element) => { mediaRef.current = element; }} key={activeClip?.id} src={mediaUrl} controls onLoadedMetadata={(event) => seekToPlayhead(event.currentTarget)} onTimeUpdate={(event) => syncPlayheadFromMedia(event.currentTarget)} onPlay={() => setIsPlaying(true)} onPause={() => setIsPlaying(false)} onEnded={() => { setIsPlaying(false); if (activeClip) setPlayheadFrame(activeClip.startFrame + activeClip.durationFrames); }} /></div>}
-      {mediaUrl && asset?.mediaType === 'image' && <img src={mediaUrl} alt={asset.name} style={{ opacity: visual?.opacity ?? 1, transform: `translate(${visual?.x ?? 0}px, ${visual?.y ?? 0}px) scale(${visual?.scale ?? 1}) rotate(${visual?.rotation ?? 0}deg)`, filter: effectFilter }} />}
-      {activeClip?.text && <div className="preview-text-layer" style={{fontFamily:activeClip.text.fontFamily,fontSize:`${activeClip.text.fontSize/sequence.height*100}cqh`,color:activeClip.text.color,textAlign:activeClip.text.align,fontWeight:activeClip.text.fontWeight,opacity:visual?.opacity ?? activeClip.opacity,transform:`translate(${visual?.x ?? 0}px, ${visual?.y ?? 0}px) scale(${visual?.scale ?? 1}) rotate(${visual?.rotation ?? 0}deg)`,filter:effectFilter}}>{activeClip.text.content}</div>}
-      {!mediaUrl && !loadError && !activeClip?.text && <div className="preview-empty"><div className="preview-logo"><Clapperboard size={28} /></div><b>{asset?.name ?? 'ASTRA MOTION STUDIO'}</b><span>{asset ? 'Đang tải media từ bộ nhớ cục bộ…' : 'Import media và thêm clip vào timeline để bắt đầu dựng.'}</span></div>}
+    <div className="preview-stage program-stage" ref={stageRef}>
+      {hasClips && <canvas ref={canvasRef} className="program-canvas" style={{ width: size.width, height: size.height }} onClick={() => setIsPlaying((value) => !value)} aria-label={`Khung hình video ${project.name}`} />}
+      {!hasClips && <div className="preview-empty"><div className="preview-logo"><Clapperboard size={28} /></div><b>MOTION STUDIO</b><span>Import media, hoặc mô tả video ở Deck 07 AI Scene để bắt đầu.</span></div>}
       {loadError && <div className="preview-empty error"><Film size={25} /><b>Không tải được media</b><span>{loadError}</span></div>}
-      <div className="preview-overlay"><span>REC · LOCAL PREVIEW</span><span>{formatTime(sequence.playheadFrame, sequence.frameRate)}</span></div>
-    </div></div>
-    <div className="preview-controls"><div className="preview-time"><ImageIcon size={13} /> <span>PLAYHEAD</span><b>{formatTime(sequence.playheadFrame, sequence.frameRate)}</b></div><div className="transport-controls"><button type="button" className="transport-button" onClick={() => { setPlayheadFrame(0); setIsPlaying(false); }} title="Về đầu"><RotateCcw size={13}/></button><button type="button" className="transport-button primary" onClick={() => setIsPlaying((value) => !value)} title={isPlaying ? 'Tạm dừng' : 'Phát'}>{isPlaying ? <Pause size={13}/> : <Play size={13}/>}<span>{isPlaying ? 'PAUSE' : 'PLAY'}</span></button></div><div className="preview-hint">Preview sử dụng media cục bộ · {activeClip ? activeClip.name : 'No clip selected'}</div></div>
+    </div>
+    <div className="preview-controls program-controls">
+      <div className="transport-controls">
+        <button type="button" className="transport-button" onClick={() => { setIsPlaying(false); setPlayheadFrame(0); }} title="Về đầu" aria-label="Về đầu"><RotateCcw size={13} /></button>
+        <button type="button" className="transport-button primary" onClick={() => setIsPlaying((value) => !value)} title={isPlaying ? 'Tạm dừng' : 'Phát'}>{isPlaying ? <Pause size={13} /> : <Play size={13} />}<span>{isPlaying ? 'PAUSE' : 'PLAY'}</span></button>
+      </div>
+      <input type="range" className="scrubber" min={0} max={lastFrame} value={Math.min(playhead, lastFrame)} onChange={(event) => setPlayheadFrame(Number(event.target.value))} aria-label="Thanh tua" />
+      <span className="preview-timecode">{formatClock(playhead, sequence.frameRate)} / {formatClock(sequence.durationFrames, sequence.frameRate)}</span>
+      <button type="button" className="transport-button" onClick={toggleFullscreen} title="Toàn màn hình" aria-label="Toàn màn hình"><Maximize size={13} /></button>
+    </div>
   </section>;
 }
-function formatTime(frame: number, fps: number) { const seconds = frame / fps; const mm = Math.floor(seconds / 60); const ss = Math.floor(seconds % 60); const ff = Math.floor(frame % fps); return `${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}:${String(ff).padStart(2, '0')}`; }
+
+function formatClock(frame: number, fps: number) {
+  const seconds = Math.floor(frame / fps);
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}

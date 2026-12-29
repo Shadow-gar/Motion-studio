@@ -16,6 +16,12 @@ interface StudioState {
   history: HistoryState;
   canUndo: boolean;
   canRedo: boolean;
+  /** Project the program monitor should start playing as soon as it shows it. */
+  playRequest: string | null;
+  requestPlayback: (projectId: string) => void;
+  consumePlayRequest: () => void;
+  /** Records an undo step for a project that was changed while another one was open. */
+  stashHistory: (projectId: string, snapshot: ProjectDocument) => void;
   replaceProject: (project: ProjectDocument) => void;
   setHydrated: (value: boolean) => void;
   setSaveState: (state: StudioState['saveState'], error?: string) => void;
@@ -36,12 +42,23 @@ interface StudioState {
 }
 
 const touch = (project: ProjectDocument) => ({ ...project, updatedAt: new Date().toISOString() });
+/** Undo history of the projects that are not open, so switching projects keeps it. */
+const histories = new Map<string, HistoryState>();
 
 export const useStudioStore = create<StudioState>((set, get) => ({
   project: createEmptyProject(), selectedClipId: null, selectedTrackId: null, hydrated: false,
   saveState: 'saving', lastSavedAt: null, lastError: null,
   history: { past: [], future: [] }, canUndo: false, canRedo: false,
-  replaceProject: (project) => set({ project, selectedClipId: null, selectedTrackId: null, history: { past: [], future: [] }, canUndo: false, canRedo: false }),
+  playRequest: null,
+  requestPlayback: (playRequest) => set({ playRequest }),
+  consumePlayRequest: () => set({ playRequest: null }),
+  stashHistory: (projectId, snapshot) => { histories.set(projectId, pushHistory(histories.get(projectId) ?? { past: [], future: [] }, snapshot)); },
+  replaceProject: (project) => {
+    const state = get();
+    if (state.hydrated) histories.set(state.project.id, state.history);
+    const history = histories.get(project.id) ?? { past: [], future: [] };
+    set({ project, selectedClipId: null, selectedTrackId: null, history, canUndo: history.past.length > 0, canRedo: history.future.length > 0 });
+  },
   setHydrated: (hydrated) => set({ hydrated }),
   setSaveState: (saveState, error) => set({ saveState, lastError: error ?? null, ...(saveState === 'saved' ? { lastSavedAt: new Date().toISOString() } : {}) }),
   setActiveDeck: (id) => set((state) => ({ project: touch({ ...state.project, activeDeckId: id }) })),
@@ -55,10 +72,12 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   setPlayheadFrame: (frame) => set((state) => ({ project: applyProjectCommand(state.project, { type: 'timeline.set-playhead', frame }).project })),
   addImportedAsset: (asset) => {
     const state = get(); const history = pushHistory(state.history, state.project);
-    const project = applyProjectCommand(state.project, { type: 'timeline.add-media', asset }).project;
+    let project = applyProjectCommand(state.project, { type: 'timeline.add-media', asset }).project;
     const sequence = getActiveSequence(project);
     const track = sequence.tracks.find((item) => item.clips.some((clip) => clip.mediaId === asset.id));
     const clip = track?.clips.find((item) => item.mediaId === asset.id);
+    // Move to the new clip so it shows in the monitor straight away.
+    if (clip) project = applyProjectCommand(project, { type: 'timeline.set-playhead', frame: clip.startFrame }).project;
     set({ project, selectedClipId: clip?.id ?? null, selectedTrackId: track?.id ?? null, history, canUndo: true, canRedo: false });
   },
   addTimelineTrack: (kind) => {
@@ -117,10 +136,11 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   undo: () => {
     const state = get(); const result = undoHistory(state.history, state.project); if (!result.project) return;
     const selectionExists = state.selectedClipId ? findClip(result.project, state.selectedClipId) : undefined;
-    set({ project: touch(result.project), history: result.history, canUndo: result.history.past.length > 0, canRedo: result.history.future.length > 0, ...(selectionExists ? {} : { selectedClipId: null, selectedTrackId: null }) });
+    // Undo changes the video, not which deck is on screen.
+    set({ project: touch({ ...result.project, activeDeckId: state.project.activeDeckId }), history: result.history, canUndo: result.history.past.length > 0, canRedo: result.history.future.length > 0, ...(selectionExists ? {} : { selectedClipId: null, selectedTrackId: null }) });
   },
   redo: () => {
     const state = get(); const result = redoHistory(state.history, state.project); if (!result.project) return;
-    set({ project: touch(result.project), history: result.history, canUndo: result.history.past.length > 0, canRedo: result.history.future.length > 0 });
+    set({ project: touch({ ...result.project, activeDeckId: state.project.activeDeckId }), history: result.history, canUndo: result.history.past.length > 0, canRedo: result.history.future.length > 0 });
   },
 }));

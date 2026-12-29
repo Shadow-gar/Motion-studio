@@ -51,6 +51,8 @@ export const localProjectStorage = {
     await requestResult(PROJECTS, 'readwrite', (store) => store.put(project));
     await requestResult(SETTINGS, 'readwrite', (store) => store.put({ key: 'lastProjectId', value: project.id } satisfies StoredSetting));
   },
+  /** Saves a project that is not the one being edited, without changing what reopens on launch. */
+  async putProject(project: ProjectDocument): Promise<void> { await requestResult(PROJECTS, 'readwrite', (store) => store.put(project)); },
   getProject(id: string) { return requestResult<ProjectDocument | undefined>(PROJECTS, 'readonly', (store) => store.get(id)); },
   async getLastProject(): Promise<ProjectDocument | undefined> {
     const setting = await requestResult<StoredSetting | undefined>(SETTINGS, 'readonly', (store) => store.get('lastProjectId'));
